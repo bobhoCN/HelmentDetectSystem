@@ -1066,7 +1066,10 @@ def run_registration_mode(
         if http_client:
             photo_name = img_file.split(".")[0]  # 如 "usr1"
             photo_data = "base64_placeholder"  # 实际应读取照片文件并编码
-            http_client.register(photo_name=photo_name, photo_data=photo_data)
+            print("\n[Register] 人脸注册完成，正在上报服务器...")
+            print("[Register] 照片编号: {}".format(photo_name))
+            result = http_client.register(photo_name=photo_name, photo_data=photo_data)
+            print("[Register] 服务器响应: {}".format(result))
 
         gc.collect()
 
@@ -1156,17 +1159,30 @@ if __name__ == "__main__":
     pl.show_image()
     utime.sleep_ms(100)
 
-    # ============ 初始化网络模块 ============
+        # ============ 初始化网络模块 ============
+    print("\n" + "=" * 60)
     print("[Main] 正在初始化网络模块...")
+    print("[Main] WiFi SSID: {}".format(WIFI_SSID))
+    print("[Main] 服务器地址: {}".format(SERVER_URL))
+    print("[Main] 设备ID: {}".format(DEVICE_ID))
+    print("=" * 60)
     wifi_manager = WiFiManager(WIFI_SSID, WIFI_PASSWORD)
     wifi_connected = wifi_manager.connect()
 
     if wifi_connected:
         http_client = HTTPClient(SERVER_URL, DEVICE_ID)
-        print("[Main] HTTP 客户端已初始化")
+        ip = wifi_manager.get_ip()
+        print("\n" + "=" * 60)
+        print("[Main] 网络初始化成功!")
+        print("[Main] IP地址: {}".format(ip))
+        print("[Main] HTTP客户端已就绪")
+        print("=" * 60 + "\n")
     else:
         http_client = None
-        print("[Main] WiFi 未连接，网络功能不可用")
+        print("\n" + "=" * 60)
+        print("[Main] WiFi 连接失败，网络功能不可用")
+        print("[Main] 将以离线模式运行")
+        print("=" * 60 + "\n")
 
     # 初始化人脸识别
     fr = FaceRecognition(
@@ -1223,7 +1239,9 @@ if __name__ == "__main__":
             current_time = utime.ticks_ms()
             if http_client and utime.ticks_diff(current_time, last_heartbeat_time) > heartbeat_interval:
                 last_heartbeat_time = current_time
-                http_client.heartbeat()
+                print("\n[Heartbeat] 发送心跳包...")
+                result = http_client.heartbeat()
+                print("[Heartbeat] 心跳响应: {}\n".format(result))
 
             # 检查触摸输入
             points = tp.read(1)
@@ -1339,12 +1357,18 @@ if __name__ == "__main__":
                                 last_alert_time = current_alert_time
                                 # 发送报警请求（模拟数据）
                                 photo_data = "base64_placeholder"  # 实际应抓拍当前帧
-                                http_client.send_alert(
+                                print("\n" + "!" * 50)
+                                print("[Alert] 检测到未佩戴头盔! 正在上报服务器...")
+                                print("[Alert] 姓名: {}".format(name))
+                                print("[Alert] 状态: no_helmet")
+                                result = http_client.send_alert(
                                     photo_name=name,
                                     status="no_helmet",
                                     photo_data=photo_data,
                                     confidence=0.85
                                 )
+                                print("[Alert] 服务器响应: {}".format(result))
+                                print("!" * 50 + "\n")
 
             timer.mark_absent(present_names)
             pl.show_image()
