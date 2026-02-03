@@ -22,6 +22,14 @@ import nncase_runtime as nn
 import ulab.numpy as np
 import image
 import aidemo
+import network
+import utime as time
+
+# ============ WiFi 和服务器配置 ============
+WIFI_SSID = "AIIT"
+WIFI_PASSWORD = "AIIT888888"
+SERVER_URL = "http://192.168.1.100:5000"
+DEVICE_ID = "K230_001"
 
 
 # ============ 公共类定义 (来自 helmet_time.py 和 face_regis.py) ============
@@ -565,6 +573,140 @@ class HelmetTimeTracker:
         )
 
 
+# ============ WiFi 管理类 ============
+
+
+class WiFiManager:
+    """WiFi 连接管理类"""
+
+    def __init__(self, ssid, password):
+        self.ssid = ssid
+        self.password = password
+        self.sta = network.WLAN(network.STA_IF)
+        self.connected = False
+
+    def connect(self):
+        """连接 WiFi 网络"""
+        print("[WiFiManager] 正在连接 WiFi: {}".format(self.ssid))
+        self.sta.active(True)
+        self.sta.connect(self.ssid, self.password)
+
+        # 等待连接
+        retry_count = 0
+        max_retries = 30  # 最多等待 30 秒
+        while not self.sta.isconnected() and retry_count < max_retries:
+            time.sleep_ms(1000)
+            retry_count += 1
+            print("[WiFiManager] 等待连接... {}s".format(retry_count))
+
+        if self.sta.isconnected():
+            self.connected = True
+            ip = self.sta.ifconfig()[0]
+            print("[WiFiManager] WiFi 连接成功, IP: {}".format(ip))
+            return True
+        else:
+            print("[WiFiManager] WiFi 连接失败")
+            return False
+
+    def is_connected(self):
+        """检查连接状态"""
+        return self.sta.isconnected() and self.connected
+
+    def get_ip(self):
+        """获取 IP 地址"""
+        if self.is_connected():
+            return self.sta.ifconfig()[0]
+        return None
+
+    def disconnect(self):
+        """断开 WiFi 连接"""
+        self.sta.active(False)
+        self.connected = False
+        print("[WiFiManager] WiFi 已断开")
+
+
+# ============ HTTP 客户端类 ============
+
+
+class HTTPClient:
+    """HTTP 客户端类，负责与服务器通信（请求直接 print 打印）"""
+
+    def __init__(self, server_url, device_id):
+        self.server_url = server_url
+        self.device_id = device_id
+
+    def _get_timestamp(self):
+        """获取当前时间戳"""
+        import ujson
+        # 简化的时间戳格式
+        now = time.localtime()
+        return "{:04d}-{:02d}-{:02d} {:02d}:{:02d}:{:02d}".format(
+            now[0], now[1], now[2], now[3], now[4], now[5]
+        )
+
+    def _print_request(self, endpoint, data_type, data):
+        """打印请求信息"""
+        print("=" * 50)
+        print("[HTTPClient] 发送 {} 请求".format(data_type))
+        print("[HTTPClient] URL: {}{}".format(self.server_url, endpoint))
+        print("[HTTPClient] 时间: {}".format(self._get_timestamp()))
+        print("[HTTPClient] 设备ID: {}".format(self.device_id))
+        print("[HTTPClient] 数据:")
+        for key, value in data.items():
+            if key == "photo":
+                print("  - {}: <base64 photo data, len={}>".format(key, len(value)))
+            else:
+                print("  - {}: {}".format(key, value))
+        print("=" * 50)
+
+    def register(self, photo_name, photo_data):
+        """人脸注册上报"""
+        data = {
+            "type": "register",
+            "photo_name": photo_name,
+            "photo": photo_data,  # Base64 编码
+            "timestamp": self._get_timestamp()
+        }
+        self._print_request("/api/register", "人脸注册", data)
+        # 实际发送时启用以下代码:
+        # import urequests
+        # response = urequests.post(self.server_url + "/api/register", json=data)
+        # return response.json()
+        return {"status": "pending", "message": "请求已记录(模拟)", "photo_name": photo_name}
+
+    def send_alert(self, photo_name, status, photo_data, confidence):
+        """头盔检测报警上报"""
+        data = {
+            "type": "alert",
+            "photo_name": photo_name,
+            "status": status,
+            "photo": photo_data,
+            "timestamp": self._get_timestamp(),
+            "confidence": confidence
+        }
+        self._print_request("/api/alert", "头盔报警", data)
+        # 实际发送时启用以下代码:
+        # import urequests
+        # response = urequests.post(self.server_url + "/api/alert", json=data)
+        # return response.json()
+        return {"status": "success", "message": "报警已接收(模拟)", "alert_id": "ALT_SIM_001", "user_name": "待查询"}
+
+    def heartbeat(self):
+        """心跳检测"""
+        data = {
+            "type": "heartbeat",
+            "device_id": self.device_id,
+            "status": "online",
+            "timestamp": self._get_timestamp()
+        }
+        self._print_request("/api/heartbeat", "心跳", data)
+        # 实际发送时启用以下代码:
+        # import urequests
+        # response = urequests.post(self.server_url + "/api/heartbeat", json=data)
+        # return response.json()
+        return {"status": "success", "message": "心跳已记录(模拟)"}
+
+
 # ============ 相机功能 (来自 sim_cam.py) ============
 
 # 屏幕分辨率
@@ -852,6 +994,7 @@ def run_registration_mode(
     display_size,
     database_dir,
     database_img_dir,
+    http_client=None,
 ):
     """运行人脸注册模式 (右半屏调用)"""
 
@@ -918,6 +1061,13 @@ def run_registration_mode(
         img.compress_for_ide()
         rgb888p_img_ndarry = fr.image2rgb888array(img)
         fr.run(rgb888p_img_ndarry, img_file)
+
+        # ============ 人脸注册上报 ============
+        if http_client:
+            photo_name = img_file.split(".")[0]  # 如 "usr1"
+            photo_data = "base64_placeholder"  # 实际应读取照片文件并编码
+            http_client.register(photo_name=photo_name, photo_data=photo_data)
+
         gc.collect()
 
     fr.face_det.deinit()
@@ -1006,6 +1156,18 @@ if __name__ == "__main__":
     pl.show_image()
     utime.sleep_ms(100)
 
+    # ============ 初始化网络模块 ============
+    print("[Main] 正在初始化网络模块...")
+    wifi_manager = WiFiManager(WIFI_SSID, WIFI_PASSWORD)
+    wifi_connected = wifi_manager.connect()
+
+    if wifi_connected:
+        http_client = HTTPClient(SERVER_URL, DEVICE_ID)
+        print("[Main] HTTP 客户端已初始化")
+    else:
+        http_client = None
+        print("[Main] WiFi 未连接，网络功能不可用")
+
     # 初始化人脸识别
     fr = FaceRecognition(
         face_det_kmodel_path,
@@ -1046,8 +1208,23 @@ if __name__ == "__main__":
     # 初始化触摸
     tp = TOUCH(0)
 
+    # 心跳定时器
+    heartbeat_interval = 30000  # 30秒
+    last_heartbeat_time = utime.ticks_ms()
+
+    # 报警去重（避免同一人员重复报警）
+    last_alert_person = None
+    last_alert_time = 0
+    alert_cooldown = 5000  # 5秒冷却时间
+
     while True:
         with ScopedTiming("total", 1):
+            # ============ 心跳检测 ============
+            current_time = utime.ticks_ms()
+            if http_client and utime.ticks_diff(current_time, last_heartbeat_time) > heartbeat_interval:
+                last_heartbeat_time = current_time
+                http_client.heartbeat()
+
             # 检查触摸输入
             points = tp.read(1)
             for point in points:
@@ -1070,6 +1247,7 @@ if __name__ == "__main__":
                             display_size,
                             database_dir,
                             database_img_dir,
+                            http_client,
                         )
 
             img = pl.get_frame()
@@ -1145,6 +1323,28 @@ if __name__ == "__main__":
                             status_text,
                             color=color,
                         )
+
+                        # ============ 头盔检测报警上报 ============
+                        if status == "no_helmet" and name and http_client:
+                            current_alert_time = utime.ticks_ms()
+                            # 去重：同一人在冷却时间内不重复报警
+                            should_alert = False
+                            if last_alert_person != name:
+                                should_alert = True
+                            elif utime.ticks_diff(current_alert_time, last_alert_time) > alert_cooldown:
+                                should_alert = True
+
+                            if should_alert:
+                                last_alert_person = name
+                                last_alert_time = current_alert_time
+                                # 发送报警请求（模拟数据）
+                                photo_data = "base64_placeholder"  # 实际应抓拍当前帧
+                                http_client.send_alert(
+                                    photo_name=name,
+                                    status="no_helmet",
+                                    photo_data=photo_data,
+                                    confidence=0.85
+                                )
 
             timer.mark_absent(present_names)
             pl.show_image()
